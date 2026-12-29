@@ -10,7 +10,7 @@ const enc = new TextEncoder();
 /* ---------- 암호 풀기 ---------- */
 async function deriveKey(pw, salt) {
   const base = await crypto.subtle.importKey('raw', enc.encode(pw), 'PBKDF2', false, ['deriveKey']);
-  return crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: ITER, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt']);
+  return crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: ITER, hash: 'SHA-256' }, base, { name: 'AES-GCM', length: 256 }, false, ['decrypt', 'encrypt']);
 }
 async function gunzip(buf) {
   const ds = new DecompressionStream('gzip');
@@ -28,7 +28,7 @@ async function unlock(pw) {
   try { plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ct); }
   catch { const e = new Error('비밀번호가 맞지 않습니다.'); e.bad = true; throw e; }
   const json = new TextDecoder().decode(await gunzip(plain));
-  S.key = key;
+  S.key = key; S.salt = salt.slice();
   S.data = JSON.parse(json);
 }
 async function fetchFile(id) {
@@ -275,8 +275,139 @@ function route() {
   if (p[0] === 'lib') return libView();
   if (p[0] === 'log') return logView();
   if (p[0] === 'print') return printView();
+  if (p[0] === 'edit') return editView();
   if (p[0] === 'search') return searchView(p.slice(1).join('/'));
   homeView();
+}
+
+
+/* ---------- 편집 화면: 브라우저에서 고치고, 암호화된 파일을 내려받는다 ---------- */
+const MAGIC = new Uint8Array([74, 72, 66, 49]); // JHB1
+async function gzip(bytes) { const out = new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream('gzip'))); return new Uint8Array(await out.arrayBuffer()); }
+const concat = (...a) => { const n = a.reduce((x, y) => x + y.length, 0), o = new Uint8Array(n); let k = 0; for (const y of a) { o.set(y, k); k += y.length; } return o; };
+async function sealBundle(obj) {
+  const plain = await gzip(enc.encode(JSON.stringify(obj)));
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, S.key, plain));
+  return concat(MAGIC, S.salt, iv, ct);
+}
+async function checkBundle(buf) {   // 내려받기 전에, 지금 비밀번호로 다시 풀려서 내용이 같은지 확인
+  const iv = buf.subarray(20, 32), ct = buf.subarray(32);
+  const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, S.key, ct);
+  return JSON.parse(new TextDecoder().decode(await gunzip(plain)));
+}
+async function sealFile(bytes) {
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, S.key, bytes));
+  return concat(iv, ct);
+}
+function crc32(buf) {
+  if (!crc32.t) { crc32.t = []; for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; crc32.t[n] = c >>> 0; } }
+  let crc = 0xFFFFFFFF; for (let i = 0; i < buf.length; i++) crc = crc32.t[(crc ^ buf[i]) & 255] ^ (crc >>> 8);
+  return (crc ^ 0xFFFFFFFF) >>> 0;
+}
+function makeZip(files) {   // 압축 없이 묶기만 하는 간단한 zip
+  const parts = [], central = []; let off = 0;
+  for (const f of files) {
+    const name = enc.encode(f.name), crc = crc32(f.data), sz = f.data.length;
+    const lh = new DataView(new ArrayBuffer(30));
+    lh.setUint32(0, 0x04034b50, true); lh.setUint16(4, 20, true); lh.setUint16(6, 0x0800, true); lh.setUint16(12, 0x21, true);
+    lh.setUint32(14, crc, true); lh.setUint32(18, sz, true); lh.setUint32(22, sz, true); lh.setUint16(26, name.length, true);
+    parts.push(new Uint8Array(lh.buffer), name, f.data);
+    const ch = new DataView(new ArrayBuffer(46));
+    ch.setUint32(0, 0x02014b50, true); ch.setUint16(4, 20, true); ch.setUint16(6, 20, true); ch.setUint16(8, 0x0800, true); ch.setUint16(14, 0x21, true);
+    ch.setUint32(16, crc, true); ch.setUint32(20, sz, true); ch.setUint32(24, sz, true); ch.setUint16(28, name.length, true); ch.setUint32(42, off, true);
+    central.push(new Uint8Array(ch.buffer), name);
+    off += 30 + name.length + sz;
+  }
+  const cd = central.reduce((a, b) => a + b.length, 0);
+  const end = new DataView(new ArrayBuffer(22));
+  end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true); end.setUint32(12, cd, true); end.setUint32(16, off, true);
+  return new Blob([...parts, ...central, new Uint8Array(end.buffer)], { type: 'application/zip' });
+}
+const PREFIX = { privacy: 'p', system: 's', ai: 'a', neis: 'n', etc: 'x' };
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+let E = null, dirty = false;
+window.addEventListener('beforeunload', e => { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
+function initEdit() {
+  const d = S.data;
+  E = { bodies: Object.fromEntries(d.chapters.map(c => [c.num, c.md.replace(/^# .*\n+/, '')])), sit: JSON.parse(JSON.stringify(d.situations)), ext: JSON.parse(JSON.stringify(d.external)), lib: JSON.parse(JSON.stringify(d.library)), newFiles: {}, removed: [], cur: d.chapters[0].num };
+}
+function editView() {
+  setNav('edit');
+  if (!E) initEdit();
+  const d = S.data, mk = () => { dirty = true; };
+  const chOpts = d.chapters.map(c => `<option value="${c.num}" ${c.num === E.cur ? 'selected' : ''}>${c.num ? c.num + '. ' : ''}${esc(c.title)}</option>`).join('');
+  const catOpts = d.site.cats.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('');
+  view.innerHTML = `<div class="page-h"><h1>편집 모드</h1><span class="tag">비밀번호를 아는 사람만</span></div>
+  <div class="note"><b>어떻게 쓰나요?</b> ① 아래에서 고친다 → ② 맨 아래에서 <b>무엇을 바꿨는지 적고 [저장 파일 만들기]</b>를 누른다 → ③ 내려받은 zip을 풀어 나온 <code>docs</code> 폴더를 GitHub 저장소에 끌어다 올린다(자세한 순서는 zip 안의 <code>올리는방법.txt</code>). 고친 내용은 GitHub에 올려야 다른 사람에게 보이고, 올리기 전에는 이 화면을 닫으면 사라진다.</div>
+  <section class="card"><div class="card-h"><h2>1. 장 본문</h2><span class="lab">글자 모양: 제목 <code>###</code>, 목록 <code>-</code>, 굵게 <code>**글자**</code>, 표 <code>| 칸 | 칸 |</code></span></div>
+   <div class="edrow"><select id="edCh" aria-label="장 선택">${chOpts}</select><button class="btn small ghost" id="edPrev">미리보기 켜기/끄기</button><button class="btn small ghost" id="edReset">이 장 되돌리기</button></div>
+   <div class="edbox"><textarea id="edTa" spellcheck="false" aria-label="본문"></textarea><div id="edPv" class="md edpv" hidden></div></div>
+   <p class="hint">소제목 <code>### 확인이 필요한 항목</code>의 글자는 바꾸지 마세요(모아보기가 이 글자를 찾습니다). <code>### 6-3.</code>처럼 번호가 붙은 소제목을 바꾸면 아래 「바로가기」도 고쳐야 합니다.</p></section>
+  <section class="card"><div class="card-h"><h2>2. 「이럴 때」 바로가기</h2><span class="lab">이동 위치: 장번호/소제목번호 (예: 6/s6-3 → 6장 6-3)</span></div><div id="edSit"></div><button class="btn small ghost" id="edSitAdd">+ 바로가기 추가</button></section>
+  <section class="card"><div class="card-h"><h2>3. 바깥 자료 링크</h2></div><div id="edExt"></div><button class="btn small ghost" id="edExtAdd">+ 링크 추가</button></section>
+  <section class="card"><div class="card-h"><h2>4. 자료실 파일</h2><span class="lab">PDF·한글 파일을 암호화해 추가한다</span></div><div id="edLib"></div>
+   <div class="edadd"><b>새 파일 추가</b><div class="edrow"><input id="nfFile" type="file" aria-label="파일"><select id="nfCat">${catOpts}</select></div>
+   <input id="nfTitle" placeholder="제목" aria-label="제목"><input id="nfDesc" placeholder="한 줄 설명" aria-label="설명"><input id="nfSrc" placeholder="출처 (예: 교육청 공문 첨부, 2027. 3. 5.)" aria-label="출처"><button class="btn small" id="nfAdd">목록에 추가</button>
+   <p class="hint">이 화면에서 추가한 파일은 글자를 읽지 못해 <b>파일 이름·제목·설명으로만 검색</b>됩니다. 본문까지 검색하려면 개발 도구(README 참고)로 추가하세요. <b>학생 이름이 든 파일, 비밀번호가 적힌 파일은 올리지 마세요.</b></p></div></section>
+  <section class="card"><div class="card-h"><h2>5. 저장</h2></div>
+   <div class="edrow"><label>기준일 <input id="svDate" type="date" value="${today()}"></label></div>
+   <input id="svNote" placeholder="무엇을 바꿨나요? (필수, 변경 이력에 한 줄로 남습니다)" aria-label="변경 내용">
+   <button class="btn" id="svBtn">저장 파일 만들기</button><p id="svMsg" class="hint" role="status"></p></section>`;
+  const ta = $('#edTa'), pv = $('#edPv');
+  const load = () => { ta.value = E.bodies[E.cur]; pv.innerHTML = ''; };
+  const drawPv = () => { pv.innerHTML = ''; pv.appendChild(renderMd(ta.value)); };
+  load();
+  ta.oninput = () => { E.bodies[E.cur] = ta.value; mk(); if (!pv.hidden) drawPv(); };
+  $('#edCh').onchange = e => { E.cur = Number(e.target.value); load(); if (!pv.hidden) drawPv(); };
+  $('#edPrev').onclick = () => { pv.hidden = !pv.hidden; $('.edbox').classList.toggle('two', !pv.hidden); if (!pv.hidden) drawPv(); };
+  $('#edReset').onclick = () => { if (confirm('이 장을 처음 상태로 되돌립니다. 고친 내용이 사라집니다.')) { E.bodies[E.cur] = S.data.chapters.find(c => c.num === E.cur).md.replace(/^# .*\n+/, ''); load(); } };
+  const drawSit = () => { $('#edSit').innerHTML = E.sit.map((r, i) => `<div class="edrow"><input data-k="label" data-i="${i}" value="${esc(r.label)}" placeholder="문구"><input data-k="to" data-i="${i}" value="${esc(r.to)}" placeholder="6/s6-3" style="max-width:130px"><button class="btn small ghost" data-del="${i}">삭제</button></div>`).join('');
+    $$('#edSit input').forEach(inp => inp.oninput = () => { E.sit[inp.dataset.i][inp.dataset.k] = inp.value; mk(); });
+    $$('#edSit [data-del]').forEach(b => b.onclick = () => { E.sit.splice(Number(b.dataset.del), 1); mk(); drawSit(); }); };
+  $('#edSitAdd').onclick = () => { E.sit.push({ label: '', to: '' }); mk(); drawSit(); }; drawSit();
+  const drawExt = () => { $('#edExt').innerHTML = E.ext.map((r, i) => `<div class="edgrp"><div class="edrow"><input data-k="title" data-i="${i}" value="${esc(r.title)}" placeholder="이름"><input data-k="kind" data-i="${i}" value="${esc(r.kind)}" placeholder="구분" style="max-width:150px"><button class="btn small ghost" data-del="${i}">삭제</button></div><input data-k="url" data-i="${i}" value="${esc(r.url)}" placeholder="https://..."><input data-k="note" data-i="${i}" value="${esc(r.note)}" placeholder="설명"></div>`).join('');
+    $$('#edExt input').forEach(inp => inp.oninput = () => { E.ext[inp.dataset.i][inp.dataset.k] = inp.value; mk(); });
+    $$('#edExt [data-del]').forEach(b => b.onclick = () => { E.ext.splice(Number(b.dataset.del), 1); mk(); drawExt(); }); };
+  $('#edExtAdd').onclick = () => { E.ext.push({ title: '', url: '', note: '', kind: '참고' }); mk(); drawExt(); }; drawExt();
+  const drawLib = () => { $('#edLib').innerHTML = E.lib.map(l => `<div class="edlib"><span><b>${esc(l.title)}</b> <small>${esc(l.name)}${E.newFiles[l.id] ? ' · 새로 추가(저장해야 반영)' : ''}</small></span><button class="btn small ghost" data-rm="${l.id}">목록에서 빼기</button></div>`).join('');
+    $$('#edLib [data-rm]').forEach(b => b.onclick = () => { const id = b.dataset.rm; if (!confirm('자료실 목록에서 뺍니다. (저장소의 파일은 올리는방법.txt에 적힌 대로 따로 지워야 합니다)')) return; E.lib = E.lib.filter(l => l.id !== id); if (E.newFiles[id]) delete E.newFiles[id]; else E.removed.push(id); mk(); drawLib(); }); };
+  drawLib();
+  $('#nfAdd').onclick = async () => {
+    const f = $('#nfFile').files[0], title = $('#nfTitle').value.trim(), cat = $('#nfCat').value;
+    if (!f || !title) { alert('파일과 제목을 넣어 주세요.'); return; }
+    if (f.size > 24 * 1048576) { alert('파일이 너무 큽니다(24MB 이하).'); return; }
+    const ext = (f.name.split('.').pop() || 'bin').toLowerCase(), pre = PREFIX[cat] || 'x'; let n = 1;
+    while (E.lib.some(l => l.id === pre + String(n).padStart(2, '0')) || E.removed.includes(pre + String(n).padStart(2, '0'))) n++;
+    const id = pre + String(n).padStart(2, '0');
+    E.newFiles[id] = await sealFile(new Uint8Array(await f.arrayBuffer()));
+    E.lib.push({ id, cat, title, file: `${id}.${ext}`, name: f.name, ext, size: f.size, desc: $('#nfDesc').value.trim(), source: $('#nfSrc').value.trim(), searchable: false, chunks: [] });
+    $('#nfFile').value = ''; $('#nfTitle').value = ''; $('#nfDesc').value = ''; $('#nfSrc').value = ''; mk(); drawLib();
+  };
+  $('#svBtn').onclick = async () => {
+    const note = $('#svNote').value.trim(), msg = $('#svMsg'); msg.textContent = '';
+    if (!note) { msg.textContent = '무엇을 바꿨는지 한 줄 적어 주세요.'; $('#svNote').focus(); return; }
+    const date = $('#svDate').value || today();
+    $('#svBtn').disabled = true; msg.textContent = '암호화하는 중…';
+    try {
+      const chapters = S.data.chapters.map(c => ({ ...c, md: `# ${c.title}\n\n` + E.bodies[c.num].replace(/\s+$/, '') + '\n' }));
+      let log = S.data.changelog; const at = log.search(/\n- /); const line = `- ${date} · ${note}`;
+      log = at >= 0 ? log.slice(0, at + 1) + line + '\n' + log.slice(at + 1) : log.replace(/\s*$/, '\n\n') + line + '\n';
+      const obj = { ...S.data, v: 1, builtAt: new Date().toISOString(), site: { ...S.data.site, asOf: date }, chapters, situations: E.sit.filter(r => r.label && r.to), external: E.ext.filter(r => r.title && r.url), library: E.lib, changelog: log };
+      const buf = await sealBundle(obj); const back = await checkBundle(buf);
+      if (back.chapters.length !== chapters.length || back.changelog !== log) throw new Error('확인 단계에서 내용이 맞지 않았습니다. 저장하지 않았습니다.');
+      const files = [{ name: 'docs/data/bundle.enc', data: buf }];
+      for (const [id, data] of Object.entries(E.newFiles)) files.push({ name: `docs/files/${id}.enc`, data });
+      const rm = E.removed.map(id => `docs/files/${id}.enc`);
+      const guide = ['교육정보부 인수인계 사이트 — 고친 내용을 올리는 방법', '', '1. 이 zip을 풀면 docs 폴더가 나옵니다.', '2. GitHub의 jeongbobu-handover 저장소에서 [Add file] → [Upload files]를 누릅니다.', '3. 풀린 docs 폴더를 통째로 끌어다 놓습니다(같은 이름의 파일은 새것으로 바뀝니다).', '4. 아래쪽 [Commit changes]를 누릅니다.', '5. 1~2분 뒤 사이트를 새로고침(Ctrl+F5)하면 고친 내용이 보입니다.', '', `올라가는 파일: ${files.map(f => f.name).join(', ')}`, rm.length ? `\n저장소에서 직접 지울 파일(자료실에서 뺀 것): ${rm.join(', ')}\n방법: GitHub에서 파일을 열고 오른쪽 위 … → Delete file → Commit.` : '', '', `변경 내용: ${date} · ${note}`].join('\r\n');
+      files.push({ name: '올리는방법.txt', data: enc.encode(guide) });
+      const url = URL.createObjectURL(makeZip(files)); const a = document.createElement('a'); a.href = url; a.download = `인수인계사이트_수정본_${date}.zip`; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
+      S.data = obj; buildIndex(); dirty = false; E = null;
+      msg.textContent = '저장 파일을 내려받았습니다. zip 안의 「올리는방법.txt」대로 GitHub에 올리세요. 올리기 전에는 이 브라우저 탭에서만 고친 내용이 보입니다.';
+    } catch (e) { msg.textContent = '저장하지 못했습니다: ' + (e.message || e); }
+    $('#svBtn').disabled = false;
+  };
 }
 
 /* ---------- 시작 ---------- */
