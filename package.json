@@ -1,0 +1,10 @@
+{
+  "name": "jeongbobu-handover",
+  "private": true,
+  "type": "module",
+  "description": "교육정보부 인수인계 사이트(암호화 정적 사이트)",
+  "scripts": {
+    "unpack": "node tools/unpack.mjs",
+    "build": "node tools/build.mjs"
+  }
+}
