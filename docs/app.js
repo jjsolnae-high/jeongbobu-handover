@@ -240,15 +240,18 @@ function bindFileButtons() {
   $$('[data-open]').forEach(b => b.onclick = () => openFile(b.dataset.open, b.dataset.page));
   $$('[data-dl]').forEach(b => b.onclick = () => downloadFile(b.dataset.dl));
 }
+function searchForm(q) { return `<form id="pgForm" class="bigsearch pgsearch"><input id="pgq" type="search" value="${esc(q)}" placeholder="검색어를 입력하세요. 예: 추경, 인증서, 구독 해지" aria-label="검색" autofocus><button class="btn" type="submit">검색</button></form>`; }
+function bindSearchForm() { const f = $('#pgForm'); if (f) f.addEventListener('submit', e => { e.preventDefault(); const v = $('#pgq').value.trim(); if (v) location.hash = '#/search/' + encodeURIComponent(v); }); }
 function searchView(q) {
-  setNav(''); $('#q').value = q;
+  setNav('search');
+  if (!q.trim()) { view.innerHTML = `<div class="page-h"><h1>검색</h1></div>${searchForm('')}<div class="note">인계서 본문과 자료실 파일 본문을 함께 찾습니다. 단어를 띄어 쓰면 모두 들어 있는 곳만 보여 줍니다.</div>`; bindSearchForm(); return; }
   const r = search(q);
   const chHtml = r.ch.map(h => `<div class="res"><h4><a href="#/ch/${h.d.ch}/${h.d.sec === 'top' ? '' : h.d.sec}">${h.d.ch ? h.d.ch + '장 · ' : ''}${esc(h.d.title)}</a></h4><div class="src">인계서 ${esc(h.d.chTitle)}</div><div class="snip">${snippet(h.d.text, r.toks)}</div></div>`).join('');
   const libHtml = r.lib.map(g => { const it = S.data.library.find(l => l.id === g.id); return `<div class="res"><h4>${esc(it.title)} ${it.ext === 'pdf' ? `<span class="openlnk" data-open="${it.id}">열기</span>` : `<span class="openlnk" data-dl="${it.id}">내려받기</span>`}</h4><div class="src">자료실 · ${esc(it.source)}</div>${g.items.map(h => `<div class="snip">${h.d.page ? `<b>p.${h.d.page}</b> ` : ''}${snippet(h.d.text, r.toks)}${h.d.page && it.ext === 'pdf' ? ` <span class="openlnk" data-open="${it.id}" data-page="${h.d.page}">이 쪽 열기</span>` : ''}</div>`).join('')}</div>`; }).join('');
-  view.innerHTML = `<div class="page-h"><h1>검색: ${esc(q)}</h1><span class="tag">인계서 ${r.ch.length} · 자료실 ${r.lib.length}</span></div>
+  view.innerHTML = `<div class="page-h"><h1>검색: ${esc(q)}</h1><span class="tag">인계서 ${r.ch.length} · 자료실 ${r.lib.length}</span></div>${searchForm(q)}
    ${!r.ch.length && !r.lib.length ? '<div class="card">찾은 내용이 없습니다. 단어를 줄이거나 다르게 써 보세요(예: “원격연수비” 대신 “연수비”).</div>' : ''}
    ${chHtml ? `<h2 class="sec-t">인계서</h2>${chHtml}` : ''}${libHtml ? `<h2 class="sec-t">자료실</h2>${libHtml}` : ''}`;
-  bindFileButtons();
+  bindSearchForm(); bindFileButtons();
 }
 function logView() {
   setNav('log');
@@ -285,20 +288,20 @@ function route() {
 const MAGIC = new Uint8Array([74, 72, 66, 49]); // JHB1
 async function gzip(bytes) { const out = new Response(new Blob([bytes]).stream().pipeThrough(new CompressionStream('gzip'))); return new Uint8Array(await out.arrayBuffer()); }
 const concat = (...a) => { const n = a.reduce((x, y) => x + y.length, 0), o = new Uint8Array(n); let k = 0; for (const y of a) { o.set(y, k); k += y.length; } return o; };
-async function sealBundle(obj) {
+async function sealBundle(obj, key = S.key, salt = S.salt) {
   const plain = await gzip(enc.encode(JSON.stringify(obj)));
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, S.key, plain));
-  return concat(MAGIC, S.salt, iv, ct);
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, plain));
+  return concat(MAGIC, salt, iv, ct);
 }
-async function checkBundle(buf) {   // 내려받기 전에, 지금 비밀번호로 다시 풀려서 내용이 같은지 확인
+async function checkBundle(buf, key = S.key) {   // 내려받기 전에, 지금 비밀번호로 다시 풀려서 내용이 같은지 확인
   const iv = buf.subarray(20, 32), ct = buf.subarray(32);
-  const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, S.key, ct);
+  const plain = await crypto.subtle.decrypt({ name: 'AES-GCM', iv }, key, ct);
   return JSON.parse(new TextDecoder().decode(await gunzip(plain)));
 }
-async function sealFile(bytes) {
+async function sealFile(bytes, key = S.key) {
   const iv = crypto.getRandomValues(new Uint8Array(12));
-  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, S.key, bytes));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, bytes));
   return concat(iv, ct);
 }
 function crc32(buf) {
@@ -354,7 +357,12 @@ function editView() {
   <section class="card"><div class="card-h"><h2>5. 저장</h2></div>
    <div class="edrow"><label>기준일 <input id="svDate" type="date" value="${today()}"></label></div>
    <input id="svNote" placeholder="무엇을 바꿨나요? (필수, 변경 이력에 한 줄로 남습니다)" aria-label="변경 내용">
-   <button class="btn" id="svBtn">저장 파일 만들기</button><p id="svMsg" class="hint" role="status"></p></section>`;
+   <button class="btn" id="svBtn">저장 파일 만들기</button><p id="svMsg" class="hint" role="status"></p></section>
+  <section class="card"><div class="card-h"><h2>6. 비밀번호 바꾸기</h2></div>
+   <p class="hint">새 비밀번호로 <b>모든 내용과 자료 파일을 다시 암호화</b>한 zip을 만듭니다. zip 안의 <code>docs</code> 폴더를 GitHub에 올리면 그때부터 새 비밀번호만 열립니다. 올리기 전까지는 지금 비밀번호가 그대로 유효합니다. 위에서 고친 내용이 있으면 먼저 5번 <b>저장</b>을 하고 올린 뒤에 바꾸세요.</p>
+   <input id="npw1" type="password" placeholder="새 비밀번호 (12자 이상)" autocomplete="new-password" aria-label="새 비밀번호"><input id="npw2" type="password" placeholder="새 비밀번호 한 번 더" autocomplete="new-password" aria-label="새 비밀번호 확인">
+   <p class="hint">길고 흔하지 않은 글자 조합일수록 안전합니다(20자 이상 권장). <b>비밀번호를 잊으면 복구할 방법이 없습니다.</b> 저장소가 공개라서, 예전 비밀번호로 만든 암호문은 GitHub 기록에 남습니다.</p>
+   <button class="btn" id="npwBtn">비밀번호 바꾼 파일 만들기</button><p id="npwMsg" class="hint" role="status"></p></section>`;
   const ta = $('#edTa'), pv = $('#edPv');
   const load = () => { ta.value = E.bodies[E.cur]; pv.innerHTML = ''; };
   const drawPv = () => { pv.innerHTML = ''; pv.appendChild(renderMd(ta.value)); };
@@ -408,6 +416,39 @@ function editView() {
     } catch (e) { msg.textContent = '저장하지 못했습니다: ' + (e.message || e); }
     $('#svBtn').disabled = false;
   };
+  $('#npwBtn').onclick = async () => {
+    const msg = $('#npwMsg'), a = $('#npw1').value, b2 = $('#npw2').value; msg.textContent = '';
+    if (dirty) { msg.textContent = '위에서 고친 내용이 아직 저장되지 않았습니다. 먼저 5번 저장을 하고 GitHub에 올린 뒤에 바꿔 주세요.'; return; }
+    if (a.length < 12) { msg.textContent = '비밀번호는 12자 이상이어야 합니다.'; return; }
+    if (a !== b2) { msg.textContent = '두 번 입력한 비밀번호가 서로 다릅니다.'; return; }
+    if (!confirm('모든 내용과 자료 파일을 새 비밀번호로 다시 암호화합니다. 시간이 1분쯤 걸릴 수 있습니다. 계속할까요?')) return;
+    const btn = $('#npwBtn'); btn.disabled = true;
+    try {
+      msg.textContent = '새 비밀번호로 준비하는 중…';
+      const salt = crypto.getRandomValues(new Uint8Array(16)), key2 = await deriveKey(a, salt);
+      const lib = S.data.library, files = [];
+      for (let i = 0; i < lib.length; i++) {
+        msg.textContent = `자료 파일을 다시 암호화하는 중… ${i + 1} / ${lib.length}`;
+        let plain; try { plain = await fetchFile(lib[i].id); } catch { throw new Error(`「${lib[i].title}」 파일이 아직 저장소에 올라가 있지 않습니다. 먼저 올린 뒤 다시 하세요.`); }
+        files.push({ name: `docs/files/${lib[i].id}.enc`, data: await sealFile(new Uint8Array(plain), key2) });
+      }
+      let log = S.data.changelog; const at = log.search(/\n- /), line = `- ${today()} · 비밀번호를 바꿨다(비밀번호 자체는 적지 않는다).`;
+      log = at >= 0 ? log.slice(0, at + 1) + line + '\n' + log.slice(at + 1) : log.replace(/\s*$/, '\n\n') + line + '\n';
+      const obj = { ...S.data, builtAt: new Date().toISOString(), changelog: log };
+      const buf = await sealBundle(obj, key2, salt);
+      const back = await checkBundle(buf, key2);
+      const f0 = files[0].data; await crypto.subtle.decrypt({ name: 'AES-GCM', iv: f0.subarray(0, 12) }, key2, f0.subarray(12));
+      if (back.chapters.length !== obj.chapters.length) throw new Error('확인 단계에서 내용이 맞지 않았습니다. 만들지 않았습니다.');
+      files.unshift({ name: 'docs/data/bundle.enc', data: buf });
+      const guide = ['교육정보부 인수인계 사이트 — 비밀번호를 바꾼 파일을 올리는 방법', '', '1. 이 zip을 풀면 docs 폴더가 나옵니다.', '2. GitHub의 jeongbobu-handover 저장소에서 [Add file] → [Upload files]를 누릅니다.', '3. 풀린 docs 폴더를 통째로 끌어다 놓습니다. 파일이 모두 새것으로 바뀝니다(전부 올라가야 합니다).', '4. 아래쪽 [Commit changes]를 누릅니다.', '5. 1~2분 뒤 사이트를 새로고침(Ctrl+F5)하고 새 비밀번호로 엽니다.', '', '주의: 일부만 올라가면 자료 파일이 열리지 않습니다. 이상하면 같은 zip을 다시 올립니다.', '예전 비밀번호는 더 이상 쓰지 않습니다. 새 비밀번호는 이 파일이나 저장소에 적지 마세요.'].join('\r\n');
+      files.push({ name: '올리는방법.txt', data: enc.encode(guide) });
+      msg.textContent = 'zip을 만드는 중…';
+      const url = URL.createObjectURL(makeZip(files)); const el = document.createElement('a'); el.href = url; el.download = `인수인계사이트_새비밀번호_${today()}.zip`; document.body.appendChild(el); el.click(); el.remove(); setTimeout(() => URL.revokeObjectURL(url), 120000);
+      msg.textContent = '내려받았습니다. 「올리는방법.txt」대로 docs 폴더를 GitHub에 올리면 그때부터 새 비밀번호로 바뀝니다. 새 비밀번호를 안전한 곳에 적어 두세요.';
+      $('#npw1').value = ''; $('#npw2').value = '';
+    } catch (e) { msg.textContent = '바꾸지 못했습니다: ' + (e.message || e); }
+    btn.disabled = false;
+  };
 }
 
 /* ---------- 시작 ---------- */
@@ -419,7 +460,7 @@ async function start(pw, remember) {
     if (remember) sessionStorage.setItem('jh_pw', pw);
     buildIndex();
     $('#lock').hidden = true; $('#app').hidden = false;
-    $('#brandSub').textContent = S.data.site.school.replace('전주', '').replace('고등학교', '고');
+    $('#brandSub').textContent = S.data.site.school.replace('고등학교', '고');
     $('#asOf').textContent = '기준일 ' + S.data.site.asOf;
     route();
   } catch (e) {
@@ -429,6 +470,5 @@ async function start(pw, remember) {
   }
 }
 $('#lockForm').addEventListener('submit', e => { e.preventDefault(); const v = $('#pw').value; if (v) start(v, true); });
-$('#searchForm').addEventListener('submit', e => { e.preventDefault(); const v = $('#q').value.trim(); if (v) location.hash = '#/search/' + encodeURIComponent(v); });
 window.addEventListener('hashchange', route);
 const saved = sessionStorage.getItem('jh_pw'); if (saved) start(saved, false);

@@ -62,6 +62,10 @@ node tools/add-library.mjs "파일경로.pdf" neis "제목" "한 줄 설명" "�
 
 ### 비밀번호를 바꾸려면
 
+**가장 쉬운 방법:** 사이트의 「편집」 메뉴 맨 아래 **6. 비밀번호 바꾸기**에서 새 비밀번호(12자 이상)를 두 번 넣고 버튼을 누른다. 모든 내용과 자료 파일을 새 비밀번호로 다시 암호화한 zip이 내려받아진다. zip 안 `올리는방법.txt`대로 `docs` 폴더를 GitHub에 올리면(모든 파일이 올라가야 한다) 그때부터 새 비밀번호만 열린다. 편집 중인 내용이 있으면 먼저 저장해 올린 뒤에 바꾼다.
+
+**명령어로 바꾸는 방법:**
+
 ```bash
 export SITE_PASSWORD='현재 비밀번호'; node tools/unpack.mjs
 rm docs/data/bundle.enc docs/files/*.enc
