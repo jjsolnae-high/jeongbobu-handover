@@ -21,7 +21,7 @@ code{background:var(--bg-soft);padding:1px 6px;border-radius:6px;font-size:.92em
 /* 잠금 화면 */
 .lock{min-height:100vh;display:flex;align-items:center;justify-content:center;background:var(--bg);padding:24px}
 .lock-card{background:var(--card);border:1px solid var(--line);border-radius:var(--r-big);padding:34px 30px;max-width:400px;width:100%;box-shadow:var(--sh-hover);position:relative}
-.lock-card:before{content:"정";display:flex;width:48px;height:48px;border-radius:14px;background:var(--accent);color:#fff;font-weight:800;font-size:22px;align-items:center;justify-content:center;margin-bottom:14px}
+.lock-ico{display:block;width:56px;height:56px;margin:0 0 10px}
 .lock-card h1{margin:0;font-size:24px;font-weight:800}
 .lock-sub{margin:2px 0 14px;color:var(--text-3);font-weight:600;font-size:14.5px}
 .lock-help{font-size:14px;color:var(--text-2);margin:0 0 16px}
@@ -40,7 +40,7 @@ code{background:var(--bg-soft);padding:1px 6px;border-radius:6px;font-size:.92em
 /* 위쪽 바 */
 .bar{position:sticky;top:0;z-index:20;background:rgba(255,255,255,.96);border-bottom:1px solid var(--line);display:flex;align-items:center;gap:14px;padding:0 clamp(16px,3vw,32px);min-height:62px;flex-wrap:wrap}
 .brand{color:var(--text);text-decoration:none;display:flex;align-items:center;gap:10px;padding:10px 0}
-.brand:before{content:"정";display:flex;width:34px;height:34px;border-radius:10px;background:var(--accent);color:#fff;font-weight:800;font-size:16px;align-items:center;justify-content:center}
+.brand-ico{width:36px;height:36px;border-radius:9px;display:block}
 .brand b{font-size:17px;font-weight:800;letter-spacing:-.02em}
 .brand span{color:var(--text-3);font-size:13px;font-weight:500}
 .nav{display:flex;gap:3px;flex-wrap:wrap;margin-left:auto}
@@ -222,3 +222,41 @@ mark{background:#E3E7EE;color:inherit;padding:0 2px;border-radius:3px;font-weigh
  .edbox{display:none}
  a{color:#000;text-decoration:none}
 }
+
+/* 랜딩 화면 */
+.landing{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:32px 20px;background:var(--bg)}
+.land-in{max-width:560px;width:100%;text-align:center}
+.land-ico{width:clamp(130px,30vw,200px);height:auto;display:block;margin:0 auto 6px;animation:landIn .6s ease both}
+.land-eyebrow{margin:6px 0 4px;font-size:14px;font-weight:700;color:var(--text-3);letter-spacing:.04em}
+.landing h1{margin:0 0 12px;font-size:clamp(1.8rem,5vw,2.4rem);font-weight:800;letter-spacing:-.03em}
+.land-lead{margin:0 auto 22px;color:var(--text-2);font-size:15.5px;line-height:1.7;word-break:keep-all}
+.land-feat{list-style:none;padding:0;margin:0 0 26px;display:grid;grid-template-columns:1fr 1fr;gap:10px;text-align:left}
+.land-feat li{background:var(--card);border:1px solid var(--line);border-radius:var(--r-card);padding:13px 16px;box-shadow:var(--sh)}
+.land-feat b{display:block;font-size:14.5px;font-weight:800;margin-bottom:2px}
+.land-feat span{font-size:13px;color:var(--text-3);line-height:1.5;word-break:keep-all}
+.btn.big{padding:14px 28px;font-size:16.5px;border-radius:14px}
+.land-foot{margin:14px 0 0;font-size:13px;color:var(--text-3)}
+.linkbtn{background:none;border:0;color:var(--text-3);font:inherit;font-size:13.5px;cursor:pointer;padding:8px 0 0;text-decoration:underline}
+@keyframes landIn{from{opacity:0;transform:translateY(10px) scale(.96)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion:reduce){.land-ico{animation:none}}
+@media (max-width:560px){.land-feat{grid-template-columns:1fr}}
+/* 편집 화면(탭형) */
+.steps{list-style:none;display:flex;gap:10px;padding:0;margin:0 0 14px;flex-wrap:wrap}
+.steps li{flex:1;min-width:150px;background:var(--card);border:1px solid var(--line);border-radius:var(--r-card);padding:10px 14px;font-weight:700;font-size:14.5px;display:flex;flex-wrap:wrap;align-items:center;gap:4px 10px}
+.steps b{background:var(--accent);color:#fff;border-radius:50%;width:24px;height:24px;display:inline-flex;align-items:center;justify-content:center;font-size:13px}
+.steps small{flex-basis:100%;color:var(--text-3);font-weight:500;font-size:12.5px;padding-left:34px;margin-top:-2px}
+.tabs{display:flex;gap:6px;flex-wrap:wrap;margin:0 0 14px;border-bottom:1px solid var(--line);padding-bottom:10px}
+.tabs button{border:1px solid var(--line-strong);background:#fff;border-radius:999px;padding:7px 16px;font:inherit;font-size:14.5px;font-weight:600;cursor:pointer;color:var(--text-2)}
+.tabs button:hover{background:var(--accent-soft)}
+.tabs button.on{background:var(--accent);color:#fff;border-color:var(--accent)}
+.dirtybar{background:var(--accent-soft);border:1px solid var(--accent-border);border-left:5px solid var(--accent);border-radius:12px;padding:10px 14px;margin:0 0 14px;font-size:14px;display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+.lbl{display:flex;flex-direction:column;gap:4px;font-size:13px;font-weight:700;color:var(--text-2);flex:1;min-width:200px}
+.lbl select,.lbl input{font:inherit;font-weight:500;padding:9px 10px;border:1.5px solid var(--line-strong);border-radius:var(--r-ctl);background:#fff;color:var(--text)}
+.tbar{display:flex;gap:6px;flex-wrap:wrap;margin:10px 0 8px}
+.cheat{margin-top:14px;background:var(--bg-soft);border-radius:12px;padding:10px 16px}
+.cheat summary{cursor:pointer;font-weight:700;font-size:14.5px}
+.cheat table{border-collapse:collapse;margin:10px 0;font-size:14px}
+.cheat th,.cheat td{border:1px solid var(--line-strong);padding:5px 10px;text-align:left;background:#fff}
+.cheat ol{padding-left:20px;line-height:1.8;font-size:14.5px}
+@media (max-width:760px){.edbox.two{grid-template-columns:1fr}}
+.edpv{overflow:auto}

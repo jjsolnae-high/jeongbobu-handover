@@ -182,7 +182,7 @@ function chapterView(num, sec) {
   const body = renderMd(c.md.replace(/^# .*\n+/, ''));
   const heads = $$('h3', body).map(h => `<a href="#/ch/${num}/${h.id}" class="${h.id === 'need' ? 'need-l' : ''}">${esc(h.textContent)}</a>`).join('');
   view.innerHTML = `<div class="page-h"><h1>${c.num ? c.num + '. ' : ''}${esc(c.title)}</h1><span class="tag">기준일 ${esc(S.data.site.asOf)}</span>
-   <div class="acts"><button class="btn small ghost tocbtn" id="tocBtn">목차</button><button class="btn small ghost" id="prBtn">이 장 인쇄</button></div></div>
+   <div class="acts"><button class="btn small ghost tocbtn" id="tocBtn">목차</button><a class="btn small ghost" href="#/edit/${num}">이 장 고치기</a><button class="btn small ghost" id="prBtn">이 장 인쇄</button></div></div>
    <div class="layout"><nav class="toc" id="toc"><b>이 장의 목차</b>${heads || '<span style="padding:6px 12px;display:block;color:#6B6B68">소제목이 없습니다</span>'}</nav>
    <div><article class="card" id="art"></article>
    <div class="pn">${prev ? `<a href="#/ch/${prev.num}"><small>이전</small>${prev.num ? prev.num + '. ' : ''}${esc(prev.title)}</a>` : '<span></span>'}${next ? `<a class="next" href="#/ch/${next.num}"><small>다음</small>${next.num}. ${esc(next.title)}</a>` : ''}</div></div></div>`;
@@ -290,7 +290,7 @@ function route() {
   if (p[0] === 'lib') return libView();
   if (p[0] === 'log') return logView();
   if (p[0] === 'print') return printView();
-  if (p[0] === 'edit') return editView();
+  if (p[0] === 'edit') return editView(p[1] ? Number(p[1]) : null);
   if (p[0] === 'search') return searchView(p.slice(1).join('/'));
   homeView();
 }
@@ -346,43 +346,68 @@ let E = null, dirty = false;
 window.addEventListener('beforeunload', e => { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
 function initEdit() {
   const d = S.data;
-  E = { bodies: Object.fromEntries(d.chapters.map(c => [c.num, c.md.replace(/^# .*\n+/, '')])), sit: JSON.parse(JSON.stringify(d.situations)), ext: JSON.parse(JSON.stringify(d.external)), lib: JSON.parse(JSON.stringify(d.library)), newFiles: {}, removed: [], cur: d.chapters[0].num };
+  E = { bodies: Object.fromEntries(d.chapters.map(c => [c.num, c.md.replace(/^# .*\n+/, '')])), sit: JSON.parse(JSON.stringify(d.situations)), ext: JSON.parse(JSON.stringify(d.external)), lib: JSON.parse(JSON.stringify(d.library)), newFiles: {}, removed: [], cur: d.chapters[0].num, tab: 'body', parts: null, part: 0 };
 }
-function editView() {
+const partsOf = (body) => body.split(/^(?=### )/m);
+const partLabel = (t) => /^### /.test(t) ? t.split('\n')[0].replace(/^###\s+/, '') : '장 맨 앞 설명';
+function editView(chNum) {
   setNav('edit');
   if (!E) initEdit();
-  const d = S.data, mk = () => { dirty = true; };
+  if (chNum != null && E.bodies[chNum] !== undefined && chNum !== E.cur) { E.cur = chNum; E.parts = null; }
+  if (chNum != null && E.bodies[chNum] !== undefined) E.tab = 'body';
+  if (!E.parts) { E.parts = partsOf(E.bodies[E.cur]); E.part = E.parts.findIndex(t => t.trim()) || 0; if (E.part < 0) E.part = 0; }
+  const d = S.data, mk = () => { dirty = true; if ($('#dirtyBar')) $('#dirtyBar').hidden = false; };
+  const tabs = [['body', '본문 고치기'], ['links', '바로가기·링크'], ['lib', '자료실 파일'], ['save', '저장·비밀번호']];
+  view.innerHTML = `<div class="page-h"><h1>편집</h1><span class="tag">비밀번호를 아는 사람만</span></div>
+   <ol class="steps"><li><b>1</b>고친다<small>아래 탭에서</small></li><li><b>2</b>저장 파일 만들기<small>「저장」 탭</small></li><li><b>3</b>GitHub에 올린다<small>받은 zip의 docs 폴더</small></li></ol>
+   <div class="dirtybar" id="dirtyBar" ${dirty ? '' : 'hidden'}>고친 내용이 있습니다. 저장해서 올리기 전에 이 화면을 닫으면 사라집니다. <button class="btn small" id="goSave">저장하러 가기</button></div>
+   <div class="tabs" role="tablist">${tabs.map(([k, n]) => `<button role="tab" data-tab="${k}" class="${E.tab === k ? 'on' : ''}">${n}</button>`).join('')}</div><div id="tabBody"></div>`;
+  $$('.tabs [data-tab]').forEach(b => b.onclick = () => { E.tab = b.dataset.tab; editView(); });
+  $('#goSave').onclick = () => { E.tab = 'save'; editView(); };
+  const tb = $('#tabBody');
+  if (E.tab === 'links') return editLinks(tb, mk);
+  if (E.tab === 'lib') return editLib(tb, mk);
+  if (E.tab === 'save') return editSave(tb);
+  editBody(tb, mk);
+}
+function editBody(tb, mk) {
+  const d = S.data;
   const chOpts = d.chapters.map(c => `<option value="${c.num}" ${c.num === E.cur ? 'selected' : ''}>${c.num ? c.num + '. ' : ''}${esc(c.title)}</option>`).join('');
-  const catOpts = d.site.cats.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('');
-  view.innerHTML = `<div class="page-h"><h1>편집 모드</h1><span class="tag">비밀번호를 아는 사람만</span></div>
-  <div class="note"><b>어떻게 쓰나요?</b> ① 아래에서 고친다 → ② 맨 아래에서 <b>무엇을 바꿨는지 적고 [저장 파일 만들기]</b>를 누른다 → ③ 내려받은 zip을 풀어 나온 <code>docs</code> 폴더를 GitHub 저장소에 끌어다 올린다(자세한 순서는 zip 안의 <code>올리는방법.txt</code>). 고친 내용은 GitHub에 올려야 다른 사람에게 보이고, 올리기 전에는 이 화면을 닫으면 사라진다.</div>
-  <section class="card"><div class="card-h"><h2>1. 장 본문</h2><span class="lab">글자 모양: 제목 <code>###</code>, 목록 <code>-</code>, 굵게 <code>**글자**</code>, 표 <code>| 칸 | 칸 |</code></span></div>
-   <div class="edrow"><select id="edCh" aria-label="장 선택">${chOpts}</select><button class="btn small ghost" id="edPrev">미리보기 켜기/끄기</button><button class="btn small ghost" id="edReset">이 장 되돌리기</button></div>
-   <div class="edbox"><textarea id="edTa" spellcheck="false" aria-label="본문"></textarea><div id="edPv" class="md edpv" hidden></div></div>
-   <p class="hint">소제목 <code>### 확인이 필요한 항목</code>의 글자는 바꾸지 마세요(모아보기가 이 글자를 찾습니다). <code>### 6-3.</code>처럼 번호가 붙은 소제목을 바꾸면 아래 「바로가기」도 고쳐야 합니다.</p></section>
-  <section class="card"><div class="card-h"><h2>2. 「이럴 때」 바로가기</h2><span class="lab">이동 위치: 장번호/소제목번호 (예: 6/s6-3 → 6장 6-3)</span></div><div id="edSit"></div><button class="btn small ghost" id="edSitAdd">+ 바로가기 추가</button></section>
-  <section class="card"><div class="card-h"><h2>3. 바깥 자료 링크</h2></div><div id="edExt"></div><button class="btn small ghost" id="edExtAdd">+ 링크 추가</button></section>
-  <section class="card"><div class="card-h"><h2>4. 자료실 파일</h2><span class="lab">PDF·한글 파일을 암호화해 추가한다</span></div><div id="edLib"></div>
-   <div class="edadd"><b>새 파일 추가</b><div class="edrow"><input id="nfFile" type="file" aria-label="파일"><select id="nfCat">${catOpts}</select></div>
-   <input id="nfTitle" placeholder="제목" aria-label="제목"><input id="nfDesc" placeholder="한 줄 설명" aria-label="설명"><input id="nfSrc" placeholder="출처 (예: 교육청 공문 첨부, 2027. 3. 5.)" aria-label="출처"><button class="btn small" id="nfAdd">목록에 추가</button>
-   <p class="hint">이 화면에서 추가한 파일은 글자를 읽지 못해 <b>파일 이름·제목·설명으로만 검색</b>됩니다. 본문까지 검색하려면 개발 도구(README 참고)로 추가하세요. <b>학생 이름이 든 파일, 비밀번호가 적힌 파일은 올리지 마세요.</b></p></div></section>
-  <section class="card"><div class="card-h"><h2>5. 저장</h2></div>
-   <div class="edrow"><label>기준일 <input id="svDate" type="date" value="${today()}"></label></div>
-   <input id="svNote" placeholder="무엇을 바꿨나요? (필수, 변경 이력에 한 줄로 남습니다)" aria-label="변경 내용">
-   <button class="btn" id="svBtn">저장 파일 만들기</button><p id="svMsg" class="hint" role="status"></p></section>
-  <section class="card"><div class="card-h"><h2>6. 비밀번호 바꾸기</h2></div>
-   <p class="hint">새 비밀번호로 <b>모든 내용과 자료 파일을 다시 암호화</b>한 zip을 만듭니다. zip 안의 <code>docs</code> 폴더를 GitHub에 올리면 그때부터 새 비밀번호만 열립니다. 올리기 전까지는 지금 비밀번호가 그대로 유효합니다. 위에서 고친 내용이 있으면 먼저 5번 <b>저장</b>을 하고 올린 뒤에 바꾸세요.</p>
-   <input id="npw1" type="password" placeholder="새 비밀번호 (12자 이상)" autocomplete="new-password" aria-label="새 비밀번호"><input id="npw2" type="password" placeholder="새 비밀번호 한 번 더" autocomplete="new-password" aria-label="새 비밀번호 확인">
-   <p class="hint">길고 흔하지 않은 글자 조합일수록 안전합니다(20자 이상 권장). <b>비밀번호를 잊으면 복구할 방법이 없습니다.</b> 저장소가 공개라서, 예전 비밀번호로 만든 암호문은 GitHub 기록에 남습니다.</p>
-   <button class="btn" id="npwBtn">비밀번호 바꾼 파일 만들기</button><p id="npwMsg" class="hint" role="status"></p></section>`;
+  const drawOpts = () => E.parts.map((t, i) => (i === 0 && !t.trim()) ? '' : `<option value="${i}" ${i === E.part ? 'selected' : ''}>${esc(partLabel(t))}</option>`).join('');
+  tb.innerHTML = `<section class="card"><div class="edrow"><label class="lbl">고칠 장<select id="edCh" aria-label="장 선택">${chOpts}</select></label><label class="lbl">고칠 부분<select id="edPart" aria-label="부분 선택">${drawOpts()}</select></label></div>
+   <div class="tbar" id="tbar"><button class="btn small ghost" data-f="bold"><b>굵게</b></button><button class="btn small ghost" data-f="h3">소제목</button><button class="btn small ghost" data-f="ul">목록</button><button class="btn small ghost" data-f="ol">번호 목록</button><button class="btn small ghost" data-f="link">링크</button><button class="btn small ghost" data-f="table">표 넣기</button></div>
+   <div class="edbox two"><textarea id="edTa" spellcheck="false" aria-label="본문"></textarea><div id="edPv" class="md edpv" aria-label="미리보기"></div></div>
+   <div class="edrow"><button class="btn small ghost" id="edReset">이 부분 처음으로 되돌리기</button></div>
+   <details class="cheat"><summary>글자 모양 도움말</summary><table><tr><th>이렇게 보이게</th><th>이렇게 쓴다</th></tr>
+   <tr><td><b>굵은 글자</b></td><td><code>**굵은 글자**</code> (위 「굵게」 버튼)</td></tr><tr><td>소제목</td><td>줄 맨 앞에 <code>### </code> (「소제목」 버튼)</td></tr>
+   <tr><td>• 목록</td><td>줄 맨 앞에 <code>- </code> (「목록」 버튼)</td></tr><tr><td>1. 번호 목록</td><td>줄 맨 앞에 <code>1. </code></td></tr>
+   <tr><td>링크</td><td><code>[보일 글자](https://주소)</code> (「링크」 버튼)</td></tr><tr><td>표</td><td>「표 넣기」 버튼으로 틀을 넣고 칸의 글자만 고친다</td></tr></table>
+   <p class="hint">소제목 <code>### 확인이 필요한 항목</code>의 글자는 바꾸지 마세요(모아보기가 이 글자를 찾습니다). <code>### 6-3.</code>처럼 번호가 붙은 소제목을 바꾸면 「바로가기·링크」 탭의 바로가기도 고쳐야 합니다.</p></details></section>`;
   const ta = $('#edTa'), pv = $('#edPv');
-  const load = () => { ta.value = E.bodies[E.cur]; pv.innerHTML = ''; };
   const drawPv = () => { pv.innerHTML = ''; pv.appendChild(renderMd(ta.value)); };
+  const load = () => { ta.value = E.parts[E.part] || ''; drawPv(); };
+  const commit = () => { E.parts[E.part] = ta.value; E.bodies[E.cur] = E.parts.join(''); mk(); };
   load();
-  ta.oninput = () => { E.bodies[E.cur] = ta.value; mk(); if (!pv.hidden) drawPv(); };
-  $('#edCh').onchange = e => { E.cur = Number(e.target.value); load(); if (!pv.hidden) drawPv(); };
-  $('#edPrev').onclick = () => { pv.hidden = !pv.hidden; $('.edbox').classList.toggle('two', !pv.hidden); if (!pv.hidden) drawPv(); };
-  $('#edReset').onclick = () => { if (confirm('이 장을 처음 상태로 되돌립니다. 고친 내용이 사라집니다.')) { E.bodies[E.cur] = S.data.chapters.find(c => c.num === E.cur).md.replace(/^# .*\n+/, ''); load(); } };
+  let t = null; ta.oninput = () => { commit(); clearTimeout(t); t = setTimeout(drawPv, 250); };
+  ta.onchange = () => { const body = E.bodies[E.cur]; E.parts = partsOf(body); const j = E.parts.findIndex(x => x === ta.value); E.part = j >= 0 ? j : E.parts.findIndex(x => x.trim() && partLabel(x) === partLabel(ta.value)); if (E.part < 0) E.part = 0; $('#edPart').innerHTML = drawOpts(); };
+  $('#edCh').onchange = e => { E.cur = Number(e.target.value); E.parts = partsOf(E.bodies[E.cur]); E.part = Math.max(0, E.parts.findIndex(x => x.trim())); $('#edPart').innerHTML = drawOpts(); load(); };
+  $('#edPart').onchange = e => { E.part = Number(e.target.value); load(); };
+  $('#edReset').onclick = () => { if (!confirm('이 부분을 처음 상태로 되돌립니다. 고친 내용이 사라집니다.')) return; const orig = partsOf(S.data.chapters.find(c => c.num === E.cur).md.replace(/^# .*\n+/, '')); const key = partLabel(E.parts[E.part]); const o = orig.find(x => partLabel(x) === key); if (o === undefined) { alert('원래 글을 찾지 못했습니다. 이 부분은 직접 고쳐 주세요.'); return; } ta.value = o; commit(); drawPv(); };
+  const wrapSel = (pre, post, ph) => { const s = ta.selectionStart, e = ta.selectionEnd, sel = ta.value.slice(s, e) || ph; ta.setRangeText(pre + sel + post, s, e, 'select'); };
+  const linePrefix = (fn) => { let s = ta.selectionStart, e = ta.selectionEnd; const v = ta.value; s = v.lastIndexOf('\n', s - 1) + 1; let en = v.indexOf('\n', e); if (en < 0) en = v.length; const blk = v.slice(s, en).split('\n').map(fn).join('\n'); ta.setRangeText(blk, s, en, 'end'); };
+  const fns = {
+    bold: () => wrapSel('**', '**', '굵게 할 글자'),
+    h3: () => linePrefix(l => l.replace(/^#+\s*/, '').replace(/^/, '### ')),
+    ul: () => linePrefix(l => l.replace(/^\s*(?:[-*]|\d+\.)\s+/, '').replace(/^/, '- ')),
+    ol: () => { let n = 0; linePrefix(l => `${++n}. ` + l.replace(/^\s*(?:[-*]|\d+\.)\s+/, '')); },
+    link: () => { const url = prompt('연결할 주소를 넣어 주세요 (예: https://www.jbe.go.kr)'); if (url) wrapSel('[', `](${url})`, '보일 글자'); },
+    table: () => { const s = ta.selectionStart; ta.setRangeText('\n\n| 제목1 | 제목2 | 제목3 |\n|---|---|---|\n| 내용 | 내용 | 내용 |\n| 내용 | 내용 | 내용 |\n\n', s, s, 'end'); },
+  };
+  $$('#tbar [data-f]').forEach(b => b.onclick = () => { ta.focus(); fns[b.dataset.f](); commit(); drawPv(); });
+}
+function editLinks(tb, mk) {
+  tb.innerHTML = `<section class="card"><div class="card-h"><h2>「이럴 때」 바로가기</h2><span class="lab">이동 위치: 장번호/소제목번호 (예: 6/s6-3 → 6장 6-3)</span></div><div id="edSit"></div><button class="btn small ghost" id="edSitAdd">+ 바로가기 추가</button></section>
+   <section class="card"><div class="card-h"><h2>바깥 자료 링크</h2></div><div id="edExt"></div><button class="btn small ghost" id="edExtAdd">+ 링크 추가</button></section>`;
   const drawSit = () => { $('#edSit').innerHTML = E.sit.map((r, i) => `<div class="edrow"><input data-k="label" data-i="${i}" value="${esc(r.label)}" placeholder="문구"><input data-k="to" data-i="${i}" value="${esc(r.to)}" placeholder="6/s6-3" style="max-width:130px"><button class="btn small ghost" data-del="${i}">삭제</button></div>`).join('');
     $$('#edSit input').forEach(inp => inp.oninput = () => { E.sit[inp.dataset.i][inp.dataset.k] = inp.value; mk(); });
     $$('#edSit [data-del]').forEach(b => b.onclick = () => { E.sit.splice(Number(b.dataset.del), 1); mk(); drawSit(); }); };
@@ -391,6 +416,13 @@ function editView() {
     $$('#edExt input').forEach(inp => inp.oninput = () => { E.ext[inp.dataset.i][inp.dataset.k] = inp.value; mk(); });
     $$('#edExt [data-del]').forEach(b => b.onclick = () => { E.ext.splice(Number(b.dataset.del), 1); mk(); drawExt(); }); };
   $('#edExtAdd').onclick = () => { E.ext.push({ title: '', url: '', note: '', kind: '참고' }); mk(); drawExt(); }; drawExt();
+}
+function editLib(tb, mk) {
+  const catOpts = S.data.site.cats.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('');
+  tb.innerHTML = `<section class="card"><div class="card-h"><h2>자료실 파일</h2><span class="lab">PDF·한글 파일을 암호화해 추가한다</span></div><div id="edLib"></div>
+   <div class="edadd"><b>새 파일 추가</b><div class="edrow"><input id="nfFile" type="file" aria-label="파일"><select id="nfCat">${catOpts}</select></div>
+   <input id="nfTitle" placeholder="제목" aria-label="제목"><input id="nfDesc" placeholder="한 줄 설명" aria-label="설명"><input id="nfSrc" placeholder="출처 (예: 교육청 공문 첨부, 2027. 3. 5.)" aria-label="출처"><button class="btn small" id="nfAdd">목록에 추가</button>
+   <p class="hint">이 화면에서 추가한 파일은 글자를 읽지 못해 <b>파일 이름·제목·설명으로만 검색</b>됩니다. <b>학생 이름이 든 파일, 비밀번호가 적힌 파일은 올리지 마세요.</b></p></div></section>`;
   const drawLib = () => { $('#edLib').innerHTML = E.lib.map(l => `<div class="edlib"><span><b>${esc(l.title)}</b> <small>${esc(l.name)}${E.newFiles[l.id] ? ' · 새로 추가(저장해야 반영)' : ''}</small></span><button class="btn small ghost" data-rm="${l.id}">목록에서 빼기</button></div>`).join('');
     $$('#edLib [data-rm]').forEach(b => b.onclick = () => { const id = b.dataset.rm; if (!confirm('자료실 목록에서 뺍니다. (저장소의 파일은 올리는방법.txt에 적힌 대로 따로 지워야 합니다)')) return; E.lib = E.lib.filter(l => l.id !== id); if (E.newFiles[id]) delete E.newFiles[id]; else E.removed.push(id); mk(); drawLib(); }); };
   drawLib();
@@ -405,6 +437,19 @@ function editView() {
     E.lib.push({ id, cat, title, file: `${id}.${ext}`, name: f.name, ext, size: f.size, desc: $('#nfDesc').value.trim(), source: $('#nfSrc').value.trim(), searchable: false, chunks: [] });
     $('#nfFile').value = ''; $('#nfTitle').value = ''; $('#nfDesc').value = ''; $('#nfSrc').value = ''; mk(); drawLib();
   };
+}
+function editSave(tb) {
+  tb.innerHTML = `<section class="card"><div class="card-h"><h2>저장 파일 만들기</h2></div>
+   <p class="hint">고친 내용을 암호화한 zip 파일로 내려받습니다. 내려받은 뒤 아래 「GitHub에 올리는 법」대로 올리면 사이트에 반영됩니다.</p>
+   <div class="edrow"><label class="lbl">기준일 <input id="svDate" type="date" value="${today()}"></label></div>
+   <input id="svNote" placeholder="무엇을 바꿨나요? (필수, 변경 이력에 한 줄로 남습니다)" aria-label="변경 내용">
+   <button class="btn" id="svBtn">저장 파일 만들기</button><p id="svMsg" class="hint" role="status"></p>
+   <details class="cheat"><summary>GitHub에 올리는 법</summary><ol><li>내려받은 zip을 풉니다. <code>docs</code> 폴더가 나옵니다.</li><li>GitHub의 <code>jeongbobu-handover</code> 저장소를 열고 <b>Add file → Upload files</b>를 누릅니다.</li><li><code>docs</code> 폴더를 통째로 끌어다 놓습니다.</li><li>아래쪽 <b>Commit changes</b>를 누릅니다.</li><li>1~2분 뒤 사이트를 새로고침(Ctrl+F5)하면 반영됩니다.</li></ol></details></section>
+   <section class="card"><details class="cheat" id="pwSec"><summary>비밀번호 바꾸기</summary>
+   <p class="hint">새 비밀번호로 <b>모든 내용과 자료 파일을 다시 암호화</b>한 zip을 만듭니다. 올리기 전까지는 지금 비밀번호가 그대로 유효합니다. 고친 내용이 있으면 먼저 위에서 저장해 올린 뒤에 바꾸세요.</p>
+   <input id="npw1" type="password" placeholder="새 비밀번호 (12자 이상)" autocomplete="new-password" aria-label="새 비밀번호"><input id="npw2" type="password" placeholder="새 비밀번호 한 번 더" autocomplete="new-password" aria-label="새 비밀번호 확인">
+   <p class="hint">길고 흔하지 않은 글자 조합일수록 안전합니다(20자 이상 권장). <b>비밀번호를 잊으면 복구할 방법이 없습니다.</b> 저장소가 공개라서, 예전 비밀번호로 만든 암호문은 GitHub 기록에 남습니다.</p>
+   <button class="btn" id="npwBtn">비밀번호 바꾼 파일 만들기</button><p id="npwMsg" class="hint" role="status"></p></details></section>`;
   $('#svBtn').onclick = async () => {
     const note = $('#svNote').value.trim(), msg = $('#svMsg'); msg.textContent = '';
     if (!note) { msg.textContent = '무엇을 바꿨는지 한 줄 적어 주세요.'; $('#svNote').focus(); return; }
@@ -423,7 +468,7 @@ function editView() {
       const guide = ['교육정보부 인수인계 사이트 — 고친 내용을 올리는 방법', '', '1. 이 zip을 풀면 docs 폴더가 나옵니다.', '2. GitHub의 jeongbobu-handover 저장소에서 [Add file] → [Upload files]를 누릅니다.', '3. 풀린 docs 폴더를 통째로 끌어다 놓습니다(같은 이름의 파일은 새것으로 바뀝니다).', '4. 아래쪽 [Commit changes]를 누릅니다.', '5. 1~2분 뒤 사이트를 새로고침(Ctrl+F5)하면 고친 내용이 보입니다.', '', `올라가는 파일: ${files.map(f => f.name).join(', ')}`, rm.length ? `\n저장소에서 직접 지울 파일(자료실에서 뺀 것): ${rm.join(', ')}\n방법: GitHub에서 파일을 열고 오른쪽 위 … → Delete file → Commit.` : '', '', `변경 내용: ${date} · ${note}`].join('\r\n');
       files.push({ name: '올리는방법.txt', data: enc.encode(guide) });
       const url = URL.createObjectURL(makeZip(files)); const a = document.createElement('a'); a.href = url; a.download = `인수인계사이트_수정본_${date}.zip`; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 60000);
-      S.data = obj; buildIndex(); dirty = false; E = null;
+      S.data = obj; buildIndex(); dirty = false; initEdit(); E.tab = 'save';
       msg.textContent = '저장 파일을 내려받았습니다. zip 안의 「올리는방법.txt」대로 GitHub에 올리세요. 올리기 전에는 이 브라우저 탭에서만 고친 내용이 보입니다.';
     } catch (e) { msg.textContent = '저장하지 못했습니다: ' + (e.message || e); }
     $('#svBtn').disabled = false;
@@ -471,7 +516,7 @@ async function start(pw, remember) {
     await unlock(pw);
     if (remember) sessionStorage.setItem('jh_pw', pw);
     buildIndex();
-    $('#lock').hidden = true; $('#app').hidden = false;
+    $('#lock').hidden = true; $('#landing').hidden = true; $('#app').hidden = false;
     $('#brandSub').textContent = S.data.site.school.replace('고등학교', '고');
     $('#asOf').textContent = '기준일 ' + S.data.site.asOf;
     route();
@@ -483,4 +528,8 @@ async function start(pw, remember) {
 }
 $('#lockForm').addEventListener('submit', e => { e.preventDefault(); const v = $('#pw').value; if (v) start(v, true); });
 window.addEventListener('hashchange', route);
-const saved = sessionStorage.getItem('jh_pw'); if (saved) start(saved, false);
+const showLock = () => { $('#landing').hidden = true; $('#lock').hidden = false; setTimeout(() => $('#pw').focus(), 30); };
+const showLanding = () => { $('#lock').hidden = true; $('#landing').hidden = false; };
+$('#enterBtn').addEventListener('click', showLock);
+$('#backLand').addEventListener('click', showLanding);
+const saved = sessionStorage.getItem('jh_pw'); if (saved) start(saved, false); else showLanding();
