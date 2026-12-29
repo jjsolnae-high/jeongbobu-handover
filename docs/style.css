@@ -180,3 +180,33 @@ mark{background:#E9D9B6;color:inherit;padding:0 2px;border-radius:3px}
 @media print{#view .edbox{display:none}}
 
 #npw1,#npw2{display:block;width:100%;margin:8px 0;padding:9px 12px;border:1.5px solid var(--line);border-radius:8px;font-size:15px;font-family:inherit}
+
+/* 자료실: 접기·목록 */
+.libbar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 10px}
+.libbar .sp{flex:1}
+.seg{display:inline-flex;border:1.5px solid var(--ink);border-radius:8px;overflow:hidden}
+.seg button{border:0;background:#fff;color:var(--ink);padding:5px 16px;font-size:14px;font-family:inherit;cursor:pointer}
+.seg button.on{background:var(--ink);color:#fff}
+.libsec{background:var(--card);border-radius:12px;box-shadow:0 2px 8px rgba(0,0,0,.05);margin:12px 0;overflow:hidden}
+.libsec>summary{list-style:none;cursor:pointer;display:flex;align-items:baseline;gap:10px;padding:13px 18px;font-weight:700}
+.libsec>summary::-webkit-details-marker{display:none}
+.libsec>summary:before{content:"▸";color:var(--brown);display:inline-block;transition:transform .15s;width:14px}
+.libsec[open]>summary:before{transform:rotate(90deg)}
+.libsec>summary .st{font-size:17px}
+.libsec>summary .cnt{background:var(--beige-l);color:var(--brown);font-size:12.5px;padding:0 9px;border-radius:99px}
+.libsec>summary small{font-weight:400;color:var(--sub);font-size:13px}
+.libsec>summary:hover{background:#FBF9F4}
+.libbody{padding:2px 18px 16px}
+.lrows{border-top:1px solid var(--line)}
+.lrow{display:grid;grid-template-columns:minmax(0,1fr) 190px 150px 150px;gap:12px;align-items:center;padding:9px 4px;border-bottom:1px solid var(--line)}
+.lrow:last-child{border-bottom:0}
+.lrow:hover{background:#FBF9F4}
+.lr-t b{display:block;font-size:15px;font-weight:500;line-height:1.45}
+.lr-t span{display:block;font-size:12.5px;color:var(--sub);line-height:1.45}
+.lr-s{font-size:12.5px;color:var(--sub);line-height:1.4}
+.lr-m{display:flex;gap:5px;flex-wrap:wrap;font-size:12px}
+.lr-a{display:flex;gap:6px;justify-content:flex-end}
+.libbody .libgrid{margin-top:8px}
+.libbody .ext{padding-top:6px}
+@media (max-width:900px){.lrow{grid-template-columns:1fr;gap:4px}.lr-a{justify-content:flex-start;margin-top:4px}}
+@media print{.libsec{box-shadow:none;border:1px solid #ccc}.libsec>summary:before{display:none}}

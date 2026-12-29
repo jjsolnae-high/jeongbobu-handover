@@ -222,18 +222,30 @@ function todoView() {
 const fmtSize = (n) => n > 1048576 ? (n / 1048576).toFixed(1) + ' MB' : Math.round(n / 1024) + ' KB';
 function libView() {
   setNav('lib'); const d = S.data;
-  const sec = d.site.cats.map(cat => {
+  const mode = localStorage.getItem('jh_libmode') === 'card' ? 'card' : 'list';
+  const closed = JSON.parse(localStorage.getItem('jh_libclosed') || '{}');
+  const btns = (l) => `${l.ext === 'pdf' ? `<button class="btn small" data-open="${l.id}">열기</button>` : ''}<button class="btn small ghost" data-dl="${l.id}">내려받기</button>`;
+  const tags = (l) => `<span class="tagx">${esc(l.ext.toUpperCase())} · ${fmtSize(l.size)}</span>${l.searchable ? '' : '<span class="tagx warn">본문 검색 안 됨</span>'}`;
+  const card = (l) => `<div class="lcard"><h4>${esc(l.title)}</h4><p>${esc(l.desc)}</p><div class="meta">${tags(l)}<span>${esc(l.source)}</span></div><div class="acts2">${btns(l)}</div></div>`;
+  const row = (l) => `<div class="lrow"><div class="lr-t"><b>${esc(l.title)}</b><span>${esc(l.desc)}</span></div><div class="lr-s">${esc(l.source)}</div><div class="lr-m">${tags(l)}</div><div class="lr-a">${btns(l)}</div></div>`;
+  const sec = (id, title, desc, count, body) => `<details class="libsec" data-id="${id}" ${closed[id] ? '' : 'open'}><summary><span class="st">${esc(title)}</span><span class="cnt">${count}</span><small>${esc(desc)}</small></summary><div class="libbody">${body}</div></details>`;
+  const cats = d.site.cats.map(cat => {
     const items = d.library.filter(l => l.cat === cat.id);
     if (!items.length && cat.id === 'etc') return '';
-    const body = items.length ? `<div class="libgrid">${items.map(l => `<div class="lcard"><h4>${esc(l.title)}</h4><p>${esc(l.desc)}</p>
-      <div class="meta"><span class="tagx">${esc(l.ext.toUpperCase())} · ${fmtSize(l.size)}</span><span>${esc(l.source)}</span>${l.searchable ? '' : '<span class="tagx warn">본문 검색 안 됨</span>'}</div>
-      <div class="acts2">${l.ext === 'pdf' ? `<button class="btn small" data-open="${l.id}">열기</button>` : ''}<button class="btn small ghost" data-dl="${l.id}">내려받기</button></div></div>`).join('')}</div>`
-      : `<div class="empty"><b>아직 올린 파일이 없습니다.</b> 업무포털·K-에듀파인으로 받은 NEIS 공문 첨부(PDF·한글)를 이 칸에 추가하면 본문까지 검색됩니다. 추가 방법은 저장소의 <code>README.md</code>를 보세요.</div>`;
-    return `<h2 class="sec-t">${esc(cat.name)} <small>${esc(cat.desc)}</small></h2>${body}`;
+    const body = items.length ? (mode === 'card' ? `<div class="libgrid">${items.map(card).join('')}</div>` : `<div class="lrows">${items.map(row).join('')}</div>`)
+      : `<div class="empty"><b>아직 올린 파일이 없습니다.</b> 업무포털·K-에듀파인으로 받은 NEIS 공문 첨부(PDF·한글)를 이 칸에 추가하면 본문까지 검색됩니다. 추가 방법은 「편집」 메뉴 4번 또는 저장소의 <code>README.md</code>를 보세요.</div>`;
+    return sec('cat-' + cat.id, cat.name, cat.desc, items.length, body);
   }).join('');
-  const ext = `<h2 class="sec-t">바깥 자료 링크 <small>파일을 복사하지 않고 주소만 둔다</small></h2><div class="card ext"><ul>${d.external.map(e => `<li><a href="${esc(e.url)}" target="_blank" rel="noopener noreferrer">${esc(e.title)}</a> <span class="tagx">${esc(e.kind)}</span><br><span style="color:#6B6B68;font-size:14px">${esc(e.note)}</span></li>`).join('')}</ul></div>`;
+  const ext = sec('ext', '바깥 자료 링크', '파일을 복사하지 않고 주소만 둔다', d.external.length, `<div class="ext"><ul>${d.external.map(e => `<li><a href="${esc(e.url)}" target="_blank" rel="noopener noreferrer">${esc(e.title)}</a> <span class="tagx">${esc(e.kind)}</span><br><span style="color:#66655F;font-size:14px">${esc(e.note)}</span></li>`).join('')}</ul></div>`);
   view.innerHTML = `<div class="page-h"><h1>자료실</h1><span class="tag">${d.library.length}개</span></div>
-   <div class="note">위 검색창에서 입력하면 이 자료들의 본문까지 함께 찾는다. 글자가 그림으로 된 PDF는 파일 이름과 설명으로만 찾는다.</div>${sec}${ext}`;
+   <div class="libbar"><div class="seg" role="group" aria-label="보기 방식"><button class="${mode === 'list' ? 'on' : ''}" data-mode="list">목록</button><button class="${mode === 'card' ? 'on' : ''}" data-mode="card">카드</button></div>
+   <span class="sp"></span><button class="btn small ghost" id="libOpenAll">모두 펼치기</button><button class="btn small ghost" id="libCloseAll">모두 접기</button></div>
+   <div class="note">검색 메뉴에서 입력하면 이 자료들의 본문까지 함께 찾는다. 글자가 그림으로 된 PDF는 파일 이름과 설명으로만 찾는다.</div>${cats}${ext}`;
+  $$('[data-mode]').forEach(b => b.onclick = () => { localStorage.setItem('jh_libmode', b.dataset.mode); libView(); });
+  const save = () => { const c = {}; $$('.libsec').forEach(x => { if (!x.open) c[x.dataset.id] = 1; }); localStorage.setItem('jh_libclosed', JSON.stringify(c)); };
+  $$('.libsec').forEach(x => x.addEventListener('toggle', save));
+  $('#libOpenAll').onclick = () => { $$('.libsec').forEach(x => x.open = true); save(); };
+  $('#libCloseAll').onclick = () => { $$('.libsec').forEach(x => x.open = false); save(); };
   bindFileButtons();
 }
 function bindFileButtons() {
